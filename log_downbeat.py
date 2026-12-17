@@ -24,6 +24,7 @@ import numpy as np
 import pyautogui
 from cursor import CursorController
 from gestures import PinchController
+from gestures import TwoHandActions
 
 MODEL_PATH = "hand_landmarker.task"
 LOG_PATH = "downbeat_log.csv"
@@ -31,8 +32,6 @@ LOG_PATH = "downbeat_log.csv"
 WRIST, MIDDLE_MCP = 0, 9
 FINGERTIPS = [8, 12, 16, 20]       # index, middle, ring, pinky tips
 FINGER_MCPS = [5, 9, 13, 17]       # their knuckles
-
-PRESS, RELEASE = 0.35, 0.60
 
 
 
@@ -64,24 +63,31 @@ def is_fist(lm):
     return curled >= 3
 
 THUMB_TIP, INDEX_TIP = 4, 8
+MIDDLE_TIP = 12
 
-def pinch_ratio(lm):
-    """Thumb-index gap divided by hand size, so it doesn't change with distance from the camera."""
-    gap = dist(lm[THUMB_TIP], lm[INDEX_TIP])
+def pinch_ratio(lm, tip=INDEX_TIP):
+    gap = dist(lm[THUMB_TIP], lm[tip])
     hand_size = dist(lm[WRIST], lm[MIDDLE_MCP])
     return gap / hand_size if hand_size > 0 else 0.0
 
-def main():
-    pinch_ctrl = PinchController()
-    cursor = CursorController()
-    pressed = False
-    seen_release = False
+def make_landmarker(num_hands):
     options = mp.tasks.vision.HandLandmarkerOptions(
         base_options=mp.tasks.BaseOptions(model_asset_path=MODEL_PATH),
         running_mode=mp.tasks.vision.RunningMode.VIDEO,
-        num_hands=1,
+        num_hands=num_hands,
     )
-    landmarker = mp.tasks.vision.HandLandmarker.create_from_options(options)
+    return mp.tasks.vision.HandLandmarker.create_from_options(options)
+def main():
+    two_hand_mode = False
+    pinch_ctrl = PinchController()
+    two_hand = TwoHandActions()
+    cursor = CursorController()
+    options = mp.tasks.vision.HandLandmarkerOptions(
+        base_options=mp.tasks.BaseOptions(model_asset_path=MODEL_PATH),
+        running_mode=mp.tasks.vision.RunningMode.VIDEO,
+        num_hands=2,
+    )
+    landmarker = make_landmarker(1)
 
     cap = cv2.VideoCapture(0, cv2.CAP_DSHOW)
     cap.set(cv2.CAP_PROP_FOURCC, cv2.VideoWriter_fourcc(*"MJPG"))
@@ -108,23 +114,40 @@ def main():
             t_ready = (time.perf_counter() - t0) * 1000     # when landmarks were ready
 
             if result.hand_landmarks:
-                lm = result.hand_landmarks[0]
-                angle, length = hand_line(lm)
-                fist = is_fist(lm)
-                pinch = pinch_ratio(lm)
-                frozen = pinch_ctrl.update(pinch, lm[MIDDLE_MCP].y, length, t_capture / 1000)
-                if not frozen:
-                    cursor.update(lm[MIDDLE_MCP].x, lm[MIDDLE_MCP].y, t_capture / 1000)
-                log.writerow([f"{t_capture:.1f}", f"{t_ready:.1f}",
-                              f"{lm[WRIST].x:.4f}", f"{lm[WRIST].y:.4f}",
-                              f"{angle:.2f}", f"{length:.4f}", int(fist), f"{pinch:.3f}"])
+                right = left = None
+                for i, hand in enumerate(result.hand_landmarks):
+                    label = result.handedness[i][0].category_name
+                    if label == "Right":
+                        right = hand
+                    elif label == "Left":
+                        left = hand
+                if two_hand_mode and right is not None and left is not None:
+                    cursor.update(right[MIDDLE_MCP].x, right[MIDDLE_MCP].y, t_capture / 1000)
+                    lm = left
+                    angle, length = hand_line(lm)
+                    pinch = pinch_ratio(lm)
+                    middle = pinch_ratio(lm, MIDDLE_TIP)
+                    two_hand.update(pinch, middle, lm[MIDDLE_MCP].y, t_capture / 1000)
+                    pinch_ctrl.state = "IDLE"  # reset the one-hand controller so it can't get stuck
+                elif right is not None or left is not None:
+                    lm = right if right is not None else left
+                    angle, length = hand_line(lm)
+                    pinch = pinch_ratio(lm)
+                    frozen = pinch_ctrl.update(pinch, lm[MIDDLE_MCP].y, length, t_capture / 1000)
+                    if not frozen:
+                        cursor.update(lm[MIDDLE_MCP].x, lm[MIDDLE_MCP].y, t_capture / 1000)
+                # log.writerow([f"{t_capture:.1f}", f"{t_ready:.1f}",
+                #               f"{lm[WRIST].x:.4f}", f"{lm[WRIST].y:.4f}",
+                #               f"{angle:.2f}", f"{length:.4f}", int(fist), f"{pinch:.3f}"])
 
                 h, w = frame.shape[:2]
-                for p in lm:
-                    cv2.circle(frame, (int(p.x * w), int(p.y * h)), 3, (0, 255, 0), -1)
+                for hand in (right, left):
+                    if hand is not None:
+                        for p in hand:
+                            cv2.circle(frame, (int(p.x * w), int(p.y * h)), 3, (0, 255, 0), -1)
                 a, b = lm[WRIST], lm[MIDDLE_MCP]
                 cv2.line(frame, (int(a.x * w), int(a.y * h)), (int(b.x * w), int(b.y * h)), (0, 0, 255), 2)
-                cv2.putText(frame, f"pinch {pinch:.2f}  fist {fist}", (10, 60),
+                cv2.putText(frame, f"pinch {pinch:.2f}", (10, 60),
                             cv2.FONT_HERSHEY_SIMPLEX, 0.7, (0, 0, 255), 2)
 
             now = time.perf_counter()
@@ -141,7 +164,10 @@ def main():
 
             if key == ord("c"):
                 cursor.toggle()
-
+            if key == ord("m"):
+                two_hand_mode = not two_hand_mode
+                landmarker.close()
+                landmarker = make_landmarker(2 if two_hand_mode else 1)
 
 
     cap.release()

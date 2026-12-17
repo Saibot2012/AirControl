@@ -1,4 +1,6 @@
 import pyautogui
+from pyautogui import click, scroll
+
 from oneEuro import OneEuroFilter
 
 class PinchController:
@@ -41,3 +43,39 @@ class PinchController:
                 self.last_y = palm_y
 
         return self.state != "IDLE"
+
+class TwoHandActions:
+    def __init__(self, press=0.35, release=0.60, scroll_gain=6000):
+        self.press, self.release = press, release
+        self.scroll_gain = scroll_gain
+        self.click_down = False  # index pinch currently held?
+        self.scrolling = False  # middle pinch currently held?
+        self.last_y = 0.0
+        self.scroll_rest = 0.0
+        self.fy = OneEuroFilter(min_cutoff=2.0, beta=0.05)
+
+    def update(self, index_pinch, middle_pinch, palm_y, t):
+        palm_y = self.fy(palm_y, t)
+
+        # --- click: thumb + index, fires the moment you pinch ---
+        if not self.click_down and index_pinch < self.press:
+            self.click_down = True
+            pyautogui.click()
+        elif self.click_down and index_pinch > self.release:
+            self.click_down = False
+
+
+        # --- scroll: thumb + middle, pinch and drag ---
+        if not self.scrolling and middle_pinch < self.press:
+            self.scrolling = True
+            self.last_y = palm_y
+        elif self.scrolling and middle_pinch > self.release:
+            self.scrolling = False
+        elif self.scrolling:
+            dy = palm_y - self.last_y
+            amount = dy * self.scroll_gain + self.scroll_rest
+            steps = int(amount)
+            self.scroll_rest = amount - steps
+            if steps:
+                pyautogui.scroll(steps)
+            self.last_y = palm_y
