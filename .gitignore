@@ -1,0 +1,6 @@
+hand_landmarker.task
+*.csv
+__pycache__/
+.idea/
+.venv/
+venv/
