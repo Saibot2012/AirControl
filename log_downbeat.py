@@ -23,6 +23,7 @@ import mediapipe as mp
 import numpy as np
 import pyautogui
 from cursor import CursorController
+from gestures import PinchController
 
 MODEL_PATH = "hand_landmarker.task"
 LOG_PATH = "downbeat_log.csv"
@@ -71,6 +72,7 @@ def pinch_ratio(lm):
     return gap / hand_size if hand_size > 0 else 0.0
 
 def main():
+    pinch_ctrl = PinchController()
     cursor = CursorController()
     pressed = False
     seen_release = False
@@ -110,14 +112,9 @@ def main():
                 angle, length = hand_line(lm)
                 fist = is_fist(lm)
                 pinch = pinch_ratio(lm)
-                cursor.update(lm[MIDDLE_MCP].x, lm[MIDDLE_MCP].y, t_capture / 1000)
-                if pinch > RELEASE:
-                    seen_release = True
-                if not pressed and seen_release and pinch < PRESS:
-                    pressed = True
-                    pyautogui.click()
-                elif pressed and pinch > RELEASE:
-                    pressed = False
+                frozen = pinch_ctrl.update(pinch, lm[MIDDLE_MCP].y, length, t_capture / 1000)
+                if not frozen:
+                    cursor.update(lm[MIDDLE_MCP].x, lm[MIDDLE_MCP].y, t_capture / 1000)
                 log.writerow([f"{t_capture:.1f}", f"{t_ready:.1f}",
                               f"{lm[WRIST].x:.4f}", f"{lm[WRIST].y:.4f}",
                               f"{angle:.2f}", f"{length:.4f}", int(fist), f"{pinch:.3f}"])

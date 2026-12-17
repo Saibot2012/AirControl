@@ -21,8 +21,8 @@ class CursorController:
         nx = max(0, min(1, nx))
         ny = (y - self.box_min) / (self.box_max - self.box_min)
         ny = max(0, min(1, ny))
-        target_x = nx * self.screen_w
-        target_y = ny * self.screen_h
+        target_x = 2 + nx * (self.screen_w - 4)
+        target_y = 2 + ny * (self.screen_h - 4)
         self.smooth_x = self.fx(target_x, t)
         self.smooth_y = self.fy(target_y, t)
         if self.enabled:
