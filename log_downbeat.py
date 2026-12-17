@@ -23,6 +23,7 @@ import mediapipe as mp
 import numpy as np
 import pyautogui
 from cursor import CursorController
+from gestures import Clutch
 from gestures import PinchController
 from gestures import TwoHandActions
 
@@ -32,6 +33,7 @@ LOG_PATH = "downbeat_log.csv"
 WRIST, MIDDLE_MCP = 0, 9
 FINGERTIPS = [8, 12, 16, 20]       # index, middle, ring, pinky tips
 FINGER_MCPS = [5, 9, 13, 17]       # their knuckles
+
 
 
 
@@ -64,6 +66,16 @@ def is_fist(lm):
 
 THUMB_TIP, INDEX_TIP = 4, 8
 MIDDLE_TIP = 12
+OTHER_TIPS = [12, 16, 20]      # middle, ring, pinky
+
+def curl_ratio(lm):
+    hand_size = dist(lm[WRIST], lm[MIDDLE_MCP])
+    tips = [dist(lm[WRIST], lm[t]) for t in OTHER_TIPS]
+    return (sum(tips) / len(tips)) / hand_size if hand_size > 0 else 0.0
+
+def index_extension(lm):
+    hand_size = dist(lm[WRIST], lm[MIDDLE_MCP])
+    return dist(lm[WRIST], lm[INDEX_TIP]) / hand_size if hand_size > 0 else 0.0
 
 def pinch_ratio(lm, tip=INDEX_TIP):
     gap = dist(lm[THUMB_TIP], lm[tip])
@@ -79,6 +91,8 @@ def make_landmarker(num_hands):
     return mp.tasks.vision.HandLandmarker.create_from_options(options)
 def main():
     two_hand_mode = False
+    clutch = Clutch()
+    was_clutched = False
     pinch_ctrl = PinchController()
     two_hand = TwoHandActions()
     cursor = CursorController()
@@ -100,7 +114,7 @@ def main():
     with open(LOG_PATH, "w", newline="") as f:
         log = csv.writer(f)
         log.writerow(["t_capture_ms", "t_ready_ms", "wrist_x", "wrist_y",
-                      "angle_deg", "length", "fist", "pinch"])
+                      "angle_deg", "length", "pinch", "curl_ratio", "index_extension"])
 
         while True:
             ok, frame = cap.read()
@@ -133,12 +147,26 @@ def main():
                     lm = right if right is not None else left
                     angle, length = hand_line(lm)
                     pinch = pinch_ratio(lm)
-                    frozen = pinch_ctrl.update(pinch, lm[MIDDLE_MCP].y, length, t_capture / 1000)
-                    if not frozen:
-                        cursor.update(lm[MIDDLE_MCP].x, lm[MIDDLE_MCP].y, t_capture / 1000)
-                # log.writerow([f"{t_capture:.1f}", f"{t_ready:.1f}",
-                #               f"{lm[WRIST].x:.4f}", f"{lm[WRIST].y:.4f}",
-                #               f"{angle:.2f}", f"{length:.4f}", int(fist), f"{pinch:.3f}"])
+                    curl = curl_ratio(lm)
+                    ext = index_extension(lm)
+                    t = t_capture / 1000
+
+                    clutched = clutch.update(curl, ext)
+                    if clutched and not was_clutched:  # index just went up
+                        cursor.freeze()
+                        pinch_ctrl.state = "IDLE"
+                    elif not clutched and was_clutched:  # index just went down
+                        cursor.resume()
+                    was_clutched = clutched
+
+                    if not clutched:
+                        frozen = pinch_ctrl.update(pinch, lm[MIDDLE_MCP].y, length, t)
+                        if not frozen:
+                            cursor.update(lm[MIDDLE_MCP].x, lm[MIDDLE_MCP].y, t)
+                log.writerow([f"{t_capture:.1f}", f"{t_ready:.1f}",
+                              f"{lm[WRIST].x:.4f}", f"{lm[WRIST].y:.4f}",
+                              f"{angle:.2f}", f"{length:.4f}", f"{pinch:.3f}",f"{curl_ratio(lm):.3f}", f"{index_extension(lm):.3f}"],
+                             )
 
                 h, w = frame.shape[:2]
                 for hand in (right, left):

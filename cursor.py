@@ -13,16 +13,29 @@ class CursorController:
         self.smooth_x = self.screen_w / 2
         self.smooth_y = self.screen_h / 2
         self.enabled = False
+        self.frozen = False
+        self.rebase = False
+        self.off_x = 0.0
+        self.off_y = 0.0
+        self.last_x = 0.0
+        self.last_y = 0.0
 
     def update(self, x, y, t):
-        """x, y: the palm landmark's position (0..1). Moves the cursor if enabled."""
         x = 1 - x
         nx = (x - self.box_min) / (self.box_max - self.box_min)
         nx = max(0, min(1, nx))
         ny = (y - self.box_min) / (self.box_max - self.box_min)
         ny = max(0, min(1, ny))
+        if self.frozen:
+            return
         target_x = 2 + nx * (self.screen_w - 4)
         target_y = 2 + ny * (self.screen_h - 4)
+        if self.rebase:
+            self.off_x = self.smooth_x - target_x
+            self.off_y = self.smooth_y - target_y
+            self.rebase = False
+        target_x = min(max(target_x + self.off_x, 2), self.screen_w - 2)
+        target_y = min(max(target_y + self.off_y, 2), self.screen_h - 2)
         self.smooth_x = self.fx(target_x, t)
         self.smooth_y = self.fy(target_y, t)
         if self.enabled:
@@ -30,3 +43,10 @@ class CursorController:
 
     def toggle(self):
         self.enabled = not self.enabled
+
+    def freeze(self):
+        self.frozen = True
+
+    def resume(self):
+        self.frozen = False
+        self.rebase = True

@@ -79,3 +79,19 @@ class TwoHandActions:
             if steps:
                 pyautogui.scroll(steps)
             self.last_y = palm_y
+
+class Clutch:
+        def __init__(self, enter_curl=0.9, exit_curl=1.3, enter_ext=1.6, exit_ext=1.5):
+            self.enter_curl = enter_curl
+            self.exit_curl = exit_curl
+            self.enter_ext = enter_ext
+            self.exit_ext = exit_ext
+            self.active = False
+
+        def update(self, curl, ext):
+            if not self.active and curl < 0.9 and ext > 1.6:
+                self.active = True
+            elif self.active and (curl > 1.3 or ext < 1.5):
+                self.active = False
+            return self.active
+
